@@ -1,6 +1,7 @@
 import { authenticate, gqlError, issueSession, licenseState, login, normEmail, requireUser, validatePassword, type AuthUser } from "../shared/auth";
 import { parseJson, SUITE_KEYS, SUITES } from "../shared/suites";
 import { createTenant } from "./provision";
+import { webMutation, webQuery } from "./web";
 import { hashPassword, nowIso, randomHex, sha256Hex, uuid, verifyPassword } from "../shared/crypto";
 import { all, byId, cached, children, like, limit, offset, one, patchRow, today, USER_COLS, type Row } from "../shared/data";
 import { env } from "../shared/env";
@@ -1333,8 +1334,8 @@ const Mutation: Record<string, R> = {
 const sumPaid = (rows: Row[]) => rows.reduce((s, p) => s + (Number(p.amount) || 0), 0);
 
 export const resolvers: Record<string, Record<string, R>> = {
-  Query,
-  Mutation,
+  Query: { ...Query, ...(webQuery as Record<string, R>) },
+  Mutation: { ...Mutation, ...(webMutation as Record<string, R>) },
   Partner: {
     balance: async (p, _a, ctx) => (p.balance ?? (await partnerBalance(ctx, p.id)).balance),
     overdue: async (p, _a, ctx) => (p.overdue ?? (await partnerBalance(ctx, p.id)).overdue),

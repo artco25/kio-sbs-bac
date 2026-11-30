@@ -514,6 +514,60 @@ export const typeDefs = /* GraphQL */ `
     lastActivityAt: String
   }
 
+  type WebCount {
+    key: String!
+    count: Int!
+  }
+
+  type WebEvent {
+    at: String!
+    type: String!
+    key: String
+    path: String
+  }
+
+  "Prospecto de la web de ARTIX (visitante que aceptó cookies y/o dejó sus datos). Solo plataforma."
+  type WebVisitor {
+    id: ID!
+    firstSeenAt: String
+    lastSeenAt: String
+    visits: Int!
+    country: String
+    region: String
+    city: String
+    lang: String
+    timezone: String
+    device: String
+    referrer: String
+    utmSource: String
+    utmMedium: String
+    utmCampaign: String
+    "{ modules: {id: n}, venues: {id: n}, pages: {ruta: n} }"
+    interests: JSON
+    demo: Int!
+    wa: Int!
+    name: String
+    company: String
+    email: String
+    phone: String
+    message: String
+    service: String
+    leadAt: String
+    "visitor | lead | contacted | proposal | won | lost"
+    status: String!
+    notes: String
+    events: [WebEvent!]
+  }
+
+  type WebStats {
+    total: Int!
+    leads: Int!
+    active7: Int!
+    countries: [WebCount!]!
+    modules: [WebCount!]!
+    venues: [WebCount!]!
+  }
+
   type License {
     id: ID!
     "hosted = empresa en este backend · remote = backend esclavo que valida su llave aquí"
@@ -589,6 +643,9 @@ export const typeDefs = /* GraphQL */ `
     platformCompanies: [PlatformCompany!]!
     platformUsers: [User!]!
     licenses: [License!]!
+    webVisitors(country: String, status: String, onlyContact: Boolean, limit: Int): [WebVisitor!]!
+    webVisitor(id: ID!): WebVisitor
+    webStats: WebStats!
 
     partners(search: String, customers: Boolean, suppliers: Boolean, withBalance: Boolean, limit: Int, offset: Int): PartnerPage!
     partner(id: ID!): Partner
@@ -714,6 +771,8 @@ export const typeDefs = /* GraphQL */ `
     saveLicense(input: LicenseInput!): License!
     setLicenseStatus(id: ID!, active: Boolean!): License!
     deleteLicense(id: ID!): Boolean!
+    updateWebVisitor(id: ID!, status: String, notes: String): WebVisitor!
+    deleteWebVisitor(id: ID!): Boolean!
     createLicensedCompany(input: LicensedCompanyInput!): License!
     createPlatformUser(input: PlatformUserInput!): User!
     updatePlatformUser(id: ID!, input: PlatformUserUpdate!): User!

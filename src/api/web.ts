@@ -1,0 +1,262 @@
+// Prospectos de la web de ARTIX: captura (público, con consentimiento) y consulta (solo plataforma).
+// Las tablas web_* no son de empresas ni de sync: las apps de los clientes nunca las ven.
+import type express from "express";
+import { gqlError, requireUser, type AuthUser } from "../shared/auth";
+import { nowIso, uuid } from "../shared/crypto";
+import { all, limit, one, type Row } from "../shared/data";
+import { env } from "../shared/env";
+import type { Ctx } from "../shared/http";
+
+type Limiter = { limit(o: { key: string }): Promise<{ success: boolean }> };
+
+const VID_RE = /^[a-f0-9-]{8,64}$/i;
+const EVENT_TYPES = new Set(["page", "module", "venue", "demo", "wa"]);
+const STATUSES = ["visitor", "lead", "contacted", "proposal", "won", "lost"];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const clean = (v: unknown, n: number) => {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
+  return s || null;
+};
+const parse = <T,>(s: unknown, fb: T): T => {
+  try {
+    return s ? (JSON.parse(String(s)) as T) : fb;
+  } catch {
+    return fb;
+  }
+};
+
+/** País/ciudad desde las cabeceras de Cloudflare (no se guarda la IP). */
+function geo(h: Record<string, unknown>) {
+  const country = String(h["cf-ipcountry"] ?? "").toUpperCase();
+  const city = h["cf-ipcity"] ? decodeURIComponent(String(h["cf-ipcity"])) : null;
+  return {
+    country: /^[A-Z]{2}$/.test(country) && country !== "XX" && country !== "T1" ? country : null,
+    region: clean(h["cf-region"], 60),
+    city: clean(city, 80),
+  };
+}
+
+async function limited(ip: string | null) {
+  const l = (env as unknown as { WEB_LIMITER?: Limiter }).WEB_LIMITER;
+  if (!l) return false;
+  const { success } = await l.limit({ key: ip ?? "anon" });
+  return !success;
+}
+
+type Interests = { modules: Record<string, number>; venues: Record<string, number>; pages: Record<string, number> };
+const bump = (r: Record<string, number>, k: string) => {
+  r[k] = Math.min(9999, (r[k] ?? 0) + 1);
+};
+
+export function mountWeb(app: express.Express) {
+  // Captura: el navegador envía eventos solo si la persona aceptó cookies.
+  app.post("/web/collect", async (req, res) => {
+    const ip = (req.headers["cf-connecting-ip"] as string) ?? null;
+    if (await limited(ip)) {
+      res.status(429).json({ ok: false });
+      return;
+    }
+    const b = req.body ?? {};
+    const vid = String(b.vid ?? "");
+    if (!VID_RE.test(vid) || b.consent !== true) {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    const now = nowIso();
+    const g = geo(req.headers);
+    const events = (Array.isArray(b.events) ? b.events : [])
+      .slice(0, 40)
+      .map((e: any) => ({ t: String(e?.t ?? ""), k: clean(e?.k, 80), p: clean(e?.p, 200) }))
+      .filter((e: { t: string }) => EVENT_TYPES.has(e.t));
+
+    const cur = await one<Row>("SELECT interests, visits, demo, wa FROM web_visitors WHERE id = ?", vid);
+    const it: Interests = { modules: {}, venues: {}, pages: {}, ...parse<Partial<Interests>>(cur?.interests, {}) };
+    let demo = Number(cur?.demo ?? 0);
+    let wa = Number(cur?.wa ?? 0);
+    for (const e of events) {
+      if (e.t === "module" && e.k) bump(it.modules, e.k);
+      else if (e.t === "venue" && e.k) bump(it.venues, e.k);
+      else if (e.t === "page" && e.p) bump(it.pages, e.p);
+      else if (e.t === "demo") demo += 1;
+      else if (e.t === "wa") wa += 1;
+    }
+    const visits = Number(cur?.visits ?? 0) + (b.newVisit === true || !cur ? 1 : 0);
+    const f = {
+      lang: clean(b.lang, 12),
+      timezone: clean(b.tz, 60),
+      device: clean(b.device, 20),
+      referrer: clean(b.referrer, 120),
+      utm_source: clean(b.utm?.source, 60),
+      utm_medium: clean(b.utm?.medium, 60),
+      utm_campaign: clean(b.utm?.campaign, 80),
+    };
+    await env.DB.prepare(
+      `INSERT INTO web_visitors (id, first_seen_at, last_seen_at, visits, country, region, city, lang, timezone, device, referrer, utm_source, utm_medium, utm_campaign, interests, demo, wa, updated_at)
+       VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?2)
+       ON CONFLICT(id) DO UPDATE SET last_seen_at = ?2, visits = ?16,
+         country = COALESCE(?3, country), region = COALESCE(?4, region), city = COALESCE(?5, city),
+         lang = COALESCE(?6, lang), timezone = COALESCE(?7, timezone), device = COALESCE(?8, device),
+         referrer = COALESCE(referrer, ?9), utm_source = COALESCE(utm_source, ?10), utm_medium = COALESCE(utm_medium, ?11), utm_campaign = COALESCE(utm_campaign, ?12),
+         interests = ?13, demo = ?14, wa = ?15, updated_at = ?2`,
+    )
+      .bind(vid, now, g.country, g.region, g.city, f.lang, f.timezone, f.device, f.referrer, f.utm_source, f.utm_medium, f.utm_campaign, JSON.stringify(it), demo, wa, visits)
+      .run();
+    if (events.length) {
+      await env.DB.batch(
+        events.map((e: { t: string; k: string | null; p: string | null }) =>
+          env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, ?, ?, ?)").bind(vid, now, e.t, e.k, e.p),
+        ),
+      );
+    }
+    res.json({ ok: true });
+  });
+
+  // Derecho de supresión: borra al visitante y su historial.
+  app.post("/web/forget", async (req, res) => {
+    const vid = String(req.body?.vid ?? "");
+    if (VID_RE.test(vid)) {
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM web_events WHERE visitor_id = ?").bind(vid),
+        env.DB.prepare("DELETE FROM web_visitors WHERE id = ? AND (email IS NULL OR email = '')").bind(vid),
+        // Si dejó sus datos de contacto como lead, se conservan solo esos datos y se corta el perfil de navegación.
+        env.DB.prepare("UPDATE web_visitors SET interests = '{}', demo = 0, wa = 0, country = NULL, region = NULL, city = NULL, referrer = NULL, device = NULL, timezone = NULL, updated_at = ? WHERE id = ? AND email IS NOT NULL AND email <> ''").bind(nowIso(), vid),
+      ]);
+    }
+    res.json({ ok: true });
+  });
+
+  // Formulario de contacto de la web (servidor a servidor, con token si está configurado).
+  app.post("/web/lead", async (req, res) => {
+    const token = env.WEB_INTAKE_TOKEN;
+    if (token && req.headers["x-web-token"] !== token) {
+      res.status(401).json({ ok: false });
+      return;
+    }
+    const b = req.body ?? {};
+    const name = clean(b.name, 120);
+    const email = clean(b.email, 160);
+    const phone = clean(b.phone, 40);
+    if (!name || (email && !EMAIL_RE.test(email)) || (!email && !phone)) {
+      res.status(422).json({ ok: false });
+      return;
+    }
+    const now = nowIso();
+    const vid = VID_RE.test(String(b.vid ?? "")) ? String(b.vid) : uuid();
+    const g = b.consent === true ? geo(req.headers) : { country: null, region: null, city: null };
+    await env.DB.prepare(
+      `INSERT INTO web_visitors (id, first_seen_at, last_seen_at, visits, country, region, city, lang, name, company, email, phone, message, service, lead_at, status, updated_at)
+       VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?2, 'lead', ?2)
+       ON CONFLICT(id) DO UPDATE SET last_seen_at = ?2, name = ?7, company = ?8, email = ?9, phone = ?10, message = ?11, service = ?12, lead_at = ?2,
+         status = CASE WHEN status IN ('visitor') THEN 'lead' ELSE status END, updated_at = ?2`,
+    )
+      .bind(vid, now, g.country, g.region, g.city, clean(b.lang, 12), name, clean(b.company, 120), email, phone, clean(b.message, 3000), clean(b.service, 80))
+      .run();
+    await env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, 'lead', ?, ?)").bind(vid, now, clean(b.service, 80), clean(b.page, 200)).run();
+    res.json({ ok: true });
+  });
+}
+
+/** Limpieza diaria: perfiles sin contacto de más de 24 meses y eventos viejos. */
+export async function purgeWeb() {
+  const cut = new Date(Date.now() - 730 * 86_400_000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM web_events WHERE at < ?").bind(cut),
+    env.DB.prepare("DELETE FROM web_visitors WHERE last_seen_at < ? AND (email IS NULL OR email = '')").bind(cut),
+  ]);
+}
+
+// ------------------------------------------------------------------ GraphQL (solo plataforma)
+
+const PLATFORM_RANK: Record<string, number> = { viewer: 1, admin: 2, owner: 3 };
+function platform(user: AuthUser | null, min: "viewer" | "admin" = "viewer") {
+  const u = requireUser(user);
+  if ((u.platform_role ? (PLATFORM_RANK[u.platform_role] ?? 0) : 0) < PLATFORM_RANK[min]) throw gqlError("No tienes acceso a la plataforma", "FORBIDDEN");
+  return u;
+}
+
+const visitorOut = (r: Row) => ({
+  id: r.id,
+  firstSeenAt: r.first_seen_at,
+  lastSeenAt: r.last_seen_at,
+  visits: r.visits,
+  country: r.country,
+  region: r.region,
+  city: r.city,
+  lang: r.lang,
+  timezone: r.timezone,
+  device: r.device,
+  referrer: r.referrer,
+  utmSource: r.utm_source,
+  utmMedium: r.utm_medium,
+  utmCampaign: r.utm_campaign,
+  interests: parse(r.interests, {}),
+  demo: r.demo,
+  wa: r.wa,
+  name: r.name,
+  company: r.company,
+  email: r.email,
+  phone: r.phone,
+  message: r.message,
+  service: r.service,
+  leadAt: r.lead_at,
+  status: r.status,
+  notes: r.notes,
+});
+
+export const webQuery: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown> = {
+  webVisitors: async (_s, a, ctx) => {
+    platform(ctx.user);
+    const where: string[] = [];
+    const binds: unknown[] = [];
+    if (a.country) (where.push("country = ?"), binds.push(String(a.country).toUpperCase()));
+    if (a.status) (where.push("status = ?"), binds.push(a.status));
+    if (a.onlyContact) where.push("(email IS NOT NULL AND email <> '' OR phone IS NOT NULL AND phone <> '')");
+    const rows = await all(`SELECT * FROM web_visitors ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY COALESCE(lead_at, last_seen_at) DESC LIMIT ?`, ...binds, limit(a.limit, 100, 500));
+    return rows.map(visitorOut);
+  },
+  webVisitor: async (_s, a, ctx) => {
+    platform(ctx.user);
+    const r = await one("SELECT * FROM web_visitors WHERE id = ?", a.id);
+    if (!r) return null;
+    const events = await all("SELECT at, type, key, path FROM web_events WHERE visitor_id = ? ORDER BY at DESC LIMIT 80", a.id);
+    return { ...visitorOut(r), events };
+  },
+  webStats: async (_s, _a, ctx) => {
+    platform(ctx.user);
+    const total = (await one<{ n: number }>("SELECT COUNT(*) AS n FROM web_visitors"))?.n ?? 0;
+    const leads = (await one<{ n: number }>("SELECT COUNT(*) AS n FROM web_visitors WHERE email IS NOT NULL AND email <> '' OR phone IS NOT NULL AND phone <> ''"))?.n ?? 0;
+    const week = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const active7 = (await one<{ n: number }>("SELECT COUNT(*) AS n FROM web_visitors WHERE last_seen_at >= ?", week))?.n ?? 0;
+    const countries = await all<{ country: string; n: number }>("SELECT COALESCE(country, '??') AS country, COUNT(*) AS n FROM web_visitors GROUP BY 1 ORDER BY n DESC LIMIT 12");
+    const rows = await all<{ interests: string }>("SELECT interests FROM web_visitors WHERE interests <> '{}'");
+    const modules: Record<string, number> = {};
+    const venues: Record<string, number> = {};
+    for (const r of rows) {
+      const it = parse<Partial<Interests>>(r.interests, {});
+      for (const [k, v] of Object.entries(it.modules ?? {})) modules[k] = (modules[k] ?? 0) + v;
+      for (const [k, v] of Object.entries(it.venues ?? {})) venues[k] = (venues[k] ?? 0) + v;
+    }
+    const rank = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([key, count]) => ({ key, count }));
+    return { total, leads, active7, countries: countries.map((c) => ({ key: c.country, count: c.n })), modules: rank(modules), venues: rank(venues) };
+  },
+};
+
+export const webMutation: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown> = {
+  updateWebVisitor: async (_s, a, ctx) => {
+    platform(ctx.user, "admin");
+    const cur = await one("SELECT id FROM web_visitors WHERE id = ?", a.id);
+    if (!cur) throw gqlError("Prospecto no encontrado", "NOT_FOUND");
+    if (a.status != null && !STATUSES.includes(a.status)) throw gqlError("Estado inválido");
+    await env.DB.prepare("UPDATE web_visitors SET status = COALESCE(?, status), notes = COALESCE(?, notes), updated_at = ? WHERE id = ?")
+      .bind(a.status ?? null, a.notes == null ? null : String(a.notes).slice(0, 2000), nowIso(), a.id)
+      .run();
+    return visitorOut((await one("SELECT * FROM web_visitors WHERE id = ?", a.id))!);
+  },
+  deleteWebVisitor: async (_s, a, ctx) => {
+    platform(ctx.user, "admin");
+    await env.DB.batch([env.DB.prepare("DELETE FROM web_events WHERE visitor_id = ?").bind(a.id), env.DB.prepare("DELETE FROM web_visitors WHERE id = ?").bind(a.id)]);
+    return true;
+  },
+};

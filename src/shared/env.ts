@@ -11,6 +11,8 @@ export interface Env {
   PROVISION_TOKEN?: string;
   /** "true" habilita el auto-registro de empresas (mutación signup). */
   ALLOW_SIGNUP?: string;
+  /** Token del formulario de la web de ARTIX (wrangler secret put WEB_INTAKE_TOKEN). Si no existe, /web/lead queda abierto con límite de uso. */
+  WEB_INTAKE_TOKEN?: string;
   /** Días de vigencia del token de sesión (por defecto 30). */
   SESSION_DAYS?: string;
   /** "slave" = este backend valida su licencia contra un maestro; otro valor = maestro/independiente. */

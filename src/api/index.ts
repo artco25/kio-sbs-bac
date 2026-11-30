@@ -8,6 +8,7 @@ import { syncSchema } from "../sync/schema";
 import { mountDownloads } from "./downloads";
 import { mountLicensing } from "./licensing";
 import { mountProvision } from "./provision";
+import { mountWeb, purgeWeb } from "./web";
 import { resolvers } from "./resolvers";
 import { typeDefs } from "./schema";
 import { openapi } from "./openapi";
@@ -51,6 +52,7 @@ const syncHandler = createHandler<Ctx>({
 const app = createApp("kio-sbs-api", schema, (a) => {
   mountProvision(a);
   mountLicensing(a);
+  mountWeb(a);
   mountDownloads(a, "https://kio-sbs.rmolina1529.workers.dev");
   a.get("/openapi.json", (_req, res) => res.json(openapi));
   a.get("/docs", (_req, res) => res.type("html").send(SWAGGER_HTML));
@@ -65,5 +67,6 @@ export default {
   fetch: handler.fetch,
   async scheduled(_event: ScheduledController, workerEnv: { DB: D1Database }) {
     await workerEnv.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(nowIso()).run();
+    await purgeWeb();
   },
 } satisfies ExportedHandler<{ DB: D1Database }>;
