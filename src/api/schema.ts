@@ -553,6 +553,10 @@ export const typeDefs = /* GraphQL */ `
     message: String
     service: String
     leadAt: String
+    "Aceptó recibir propuestas y novedades (único caso en que se le envían campañas)"
+    optIn: Boolean!
+    "Tipo de negocio / tema que declaró"
+    topic: String
     "visitor | lead | contacted | proposal | won | lost"
     status: String!
     notes: String
@@ -562,6 +566,7 @@ export const typeDefs = /* GraphQL */ `
   type WebStats {
     total: Int!
     leads: Int!
+    optIn: Int!
     active7: Int!
     countries: [WebCount!]!
     modules: [WebCount!]!
@@ -643,7 +648,7 @@ export const typeDefs = /* GraphQL */ `
     platformCompanies: [PlatformCompany!]!
     platformUsers: [User!]!
     licenses: [License!]!
-    webVisitors(country: String, status: String, onlyContact: Boolean, limit: Int): [WebVisitor!]!
+    webVisitors(country: String, status: String, onlyContact: Boolean, onlyOptIn: Boolean, limit: Int): [WebVisitor!]!
     webVisitor(id: ID!): WebVisitor
     webStats: WebStats!
 

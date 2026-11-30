@@ -146,12 +146,14 @@ export function mountWeb(app: express.Express) {
     const vid = VID_RE.test(String(b.vid ?? "")) ? String(b.vid) : uuid();
     const g = b.consent === true ? geo(req.headers) : { country: null, region: null, city: null };
     await env.DB.prepare(
-      `INSERT INTO web_visitors (id, first_seen_at, last_seen_at, visits, country, region, city, lang, name, company, email, phone, message, service, lead_at, status, updated_at)
-       VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?2, 'lead', ?2)
-       ON CONFLICT(id) DO UPDATE SET last_seen_at = ?2, name = ?7, company = ?8, email = ?9, phone = ?10, message = ?11, service = ?12, lead_at = ?2,
+      `INSERT INTO web_visitors (id, first_seen_at, last_seen_at, visits, country, region, city, lang, name, company, email, phone, message, service, lead_at, status, opt_in, opt_in_at, topic, updated_at)
+       VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?2, 'lead', ?13, ?14, ?15, ?2)
+       ON CONFLICT(id) DO UPDATE SET last_seen_at = ?2, name = ?7, company = COALESCE(?8, company), email = COALESCE(?9, email), phone = COALESCE(?10, phone),
+         message = COALESCE(?11, message), service = COALESCE(?12, service), lead_at = ?2,
+         opt_in = CASE WHEN ?13 = 1 THEN 1 ELSE opt_in END, opt_in_at = CASE WHEN ?13 = 1 THEN ?2 ELSE opt_in_at END, topic = COALESCE(?15, topic),
          status = CASE WHEN status IN ('visitor') THEN 'lead' ELSE status END, updated_at = ?2`,
     )
-      .bind(vid, now, g.country, g.region, g.city, clean(b.lang, 12), name, clean(b.company, 120), email, phone, clean(b.message, 3000), clean(b.service, 80))
+      .bind(vid, now, g.country, g.region, g.city, clean(b.lang, 12), name, clean(b.company, 120), email, phone, clean(b.message, 3000), clean(b.service, 80), b.optIn === true ? 1 : 0, b.optIn === true ? now : null, clean(b.topic, 60))
       .run();
     await env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, 'lead', ?, ?)").bind(vid, now, clean(b.service, 80), clean(b.page, 200)).run();
     res.json({ ok: true });
@@ -201,6 +203,8 @@ const visitorOut = (r: Row) => ({
   message: r.message,
   service: r.service,
   leadAt: r.lead_at,
+  optIn: r.opt_in === 1,
+  topic: r.topic,
   status: r.status,
   notes: r.notes,
 });
@@ -212,6 +216,7 @@ export const webQuery: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown>
     const binds: unknown[] = [];
     if (a.country) (where.push("country = ?"), binds.push(String(a.country).toUpperCase()));
     if (a.status) (where.push("status = ?"), binds.push(a.status));
+    if (a.onlyOptIn) where.push("opt_in = 1");
     if (a.onlyContact) where.push("(email IS NOT NULL AND email <> '' OR phone IS NOT NULL AND phone <> '')");
     const rows = await all(`SELECT * FROM web_visitors ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY COALESCE(lead_at, last_seen_at) DESC LIMIT ?`, ...binds, limit(a.limit, 100, 500));
     return rows.map(visitorOut);
@@ -239,7 +244,8 @@ export const webQuery: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown>
       for (const [k, v] of Object.entries(it.venues ?? {})) venues[k] = (venues[k] ?? 0) + v;
     }
     const rank = (m: Record<string, number>) => Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([key, count]) => ({ key, count }));
-    return { total, leads, active7, countries: countries.map((c) => ({ key: c.country, count: c.n })), modules: rank(modules), venues: rank(venues) };
+    const optIn = (await one<{ n: number }>("SELECT COUNT(*) AS n FROM web_visitors WHERE opt_in = 1"))?.n ?? 0;
+    return { total, leads, optIn, active7, countries: countries.map((c) => ({ key: c.country, count: c.n })), modules: rank(modules), venues: rank(venues) };
   },
 };
 
