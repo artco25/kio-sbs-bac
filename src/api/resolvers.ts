@@ -1,4 +1,4 @@
-import { authenticate, gqlError, licenseState, login, normEmail, requireUser, validatePassword, type AuthUser } from "../shared/auth";
+import { authenticate, gqlError, issueSession, licenseState, login, normEmail, requireUser, validatePassword, type AuthUser } from "../shared/auth";
 import { parseJson, SUITE_KEYS, SUITES } from "../shared/suites";
 import { createTenant } from "./provision";
 import { hashPassword, nowIso, randomHex, sha256Hex, uuid, verifyPassword } from "../shared/crypto";
@@ -934,6 +934,33 @@ const Mutation: Record<string, R> = {
     const user = await authenticate(token);
     if (!user) throw gqlError("No se pudo iniciar la sesión");
     requireUser(user); // licencia suspendida/vencida → LICENSE_* (los dueños de plataforma entran siempre)
+    return { token, expiresAt, me: await meOf(user) };
+  },
+  /** La web (sesión iniciada) crea un código de un solo uso, válido 90 s, para abrir la app instalada ya autenticada. */
+  createHandoff: async (_s, _a, ctx) => {
+    const u = requireUser(ctx.user);
+    const code = randomHex(24);
+    const expires = new Date(Date.now() + 90_000).toISOString();
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM handoff_codes WHERE expires_at < ?").bind(nowIso()),
+      env.DB.prepare("INSERT INTO handoff_codes (code_hash, user_id, expires_at) VALUES (?, ?, ?)").bind(await sha256Hex(code), u.id, expires),
+    ]);
+    return code;
+  },
+  /** La app canjea el código (una sola vez) por su propia sesión. */
+  redeemHandoff: async (_s, a, ctx) => {
+    await rateLimited(`handoff:${ctx.ip ?? "?"}`, `ip:${ctx.ip ?? "?"}`);
+    const code = String(a.code ?? "");
+    if (!/^[a-f0-9]{48}$/.test(code)) throw gqlError("Código no válido o vencido", "UNAUTHENTICATED");
+    const hash = await sha256Hex(code);
+    const claimed = await env.DB.prepare("UPDATE handoff_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL AND expires_at > ?")
+      .bind(nowIso(), hash, nowIso()).run();
+    if (!claimed.meta.changes) throw gqlError("Código no válido o vencido", "UNAUTHENTICATED");
+    const row = await one<{ user_id: string }>("SELECT user_id FROM handoff_codes WHERE code_hash = ?", hash);
+    const { token, expiresAt } = await issueSession(row!.user_id, a.deviceId ?? ctx.deviceId);
+    const user = await authenticate(token);
+    if (!user) throw gqlError("No se pudo iniciar la sesión", "UNAUTHENTICATED");
+    requireUser(user); // licencia
     return { token, expiresAt, me: await meOf(user) };
   },
   signup: async (_s, { input }, ctx) => {

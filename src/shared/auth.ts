@@ -150,6 +150,24 @@ let dummyHash: Promise<string> | null = null;
 
 export const normEmail = (e: unknown) => String(e ?? "").trim().toLowerCase();
 
+
+/** Crea la sesión (sólo se guarda el hash del token) y limpia el contador de intentos fallidos. */
+export async function issueSession(userId: string, deviceId: string | null, now = nowIso()) {
+  const token = randomHex(32);
+  const expiresAt = addDays(sessionDays());
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = ? WHERE id = ?").bind(now, userId),
+    env.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, device_id, expires_at) VALUES (?, ?, ?, ?, ?)").bind(
+      uuid(),
+      userId,
+      await sha256Hex(token),
+      deviceId ? String(deviceId).slice(0, 64) : null,
+      expiresAt,
+    ),
+  ]);
+  return { token, expiresAt };
+}
+
 export async function login(emailRaw: string, password: string, deviceId: string | null) {
   const email = normEmail(emailRaw);
   if (!email || !password) throw gqlError("Correo y contraseña son obligatorios");
@@ -183,18 +201,7 @@ export async function login(emailRaw: string, password: string, deviceId: string
     throw gqlError(BAD_LOGIN, "UNAUTHENTICATED");
   }
 
-  const token = randomHex(32);
-  const expiresAt = addDays(sessionDays());
-  await env.DB.batch([
-    env.DB.prepare("UPDATE users SET failed_logins = 0, locked_until = NULL, last_login_at = ? WHERE id = ?").bind(now, u.id),
-    env.DB.prepare("INSERT INTO sessions (id, user_id, token_hash, device_id, expires_at) VALUES (?, ?, ?, ?, ?)").bind(
-      uuid(),
-      u.id,
-      await sha256Hex(token),
-      deviceId ? String(deviceId).slice(0, 64) : null,
-      expiresAt,
-    ),
-  ]);
+  const { token, expiresAt } = await issueSession(u.id, deviceId, now);
   return { token, expiresAt, userId: u.id };
 }
 

@@ -698,6 +698,9 @@ export const typeDefs = /* GraphQL */ `
     deleteRecord(table: String!, id: ID!): Boolean!
     processRequisition(id: ID!, action: String!): Requisition!
     login(email: String!, password: String!, deviceId: String): AuthPayload!
+    "Código de un solo uso (90 s) para abrir la app instalada con la sesión actual"
+    createHandoff: String!
+    redeemHandoff(code: String!, deviceId: String): AuthPayload!
     "Auto-registro: crea una empresa nueva con su administrador (si ALLOW_SIGNUP=true)"
     signup(input: SignupInput!): AuthPayload!
     saveRole(input: RoleInput!): CustomRole!
