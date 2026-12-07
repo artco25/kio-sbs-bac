@@ -8,7 +8,7 @@ import { env } from "../shared/env";
 import { fromAddress, proposalHtml } from "../shared/mail";
 import { chatsOf, mountWebChat } from "./webchat";
 import { proposalMutations } from "./webproposal";
-import { bumpStat, statsDay } from "./webstats";
+import { bumpStat, liveHit, statsDay } from "./webstats";
 import type { Ctx } from "../shared/http";
 
 type Limiter = { limit(o: { key: string }): Promise<{ success: boolean }> };
@@ -37,14 +37,26 @@ const parse = <T,>(s: unknown, fb: T): T => {
   }
 };
 
-/** País/ciudad desde las cabeceras de Cloudflare (no se guarda la IP). */
+/** Ubicación aproximada (país, región, ciudad y coordenadas redondeadas a ~11 km) que calcula Cloudflare. No se guarda la IP. */
 function geo(h: Record<string, unknown>) {
-  const country = String(h["cf-ipcountry"] ?? "").toUpperCase();
-  const city = h["cf-ipcity"] ? decodeURIComponent(String(h["cf-ipcity"])) : null;
+  const dec = (v: unknown) => {
+    try {
+      return v ? decodeURIComponent(String(v)) : null;
+    } catch {
+      return null;
+    }
+  };
+  const country = String(h["x-geo-country"] ?? h["cf-ipcountry"] ?? "").toUpperCase();
+  const city = dec(h["x-geo-city"]) ?? dec(h["cf-ipcity"]);
+  const lat = Number(h["x-geo-lat"]);
+  const lon = Number(h["x-geo-lon"]);
+  const ok = Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && !(lat === 0 && lon === 0);
   return {
     country: /^[A-Z]{2}$/.test(country) && country !== "XX" && country !== "T1" ? country : null,
-    region: clean(h["cf-region"], 60),
+    region: clean(dec(h["x-geo-region"]) ?? h["cf-region"], 60),
     city: clean(city, 80),
+    lat: ok ? Math.round(lat * 10) / 10 : null,
+    lon: ok ? Math.round(lon * 10) / 10 : null,
   };
 }
 
@@ -183,6 +195,7 @@ export function mountWeb(app: express.Express) {
       const path = /^\/[A-Za-z0-9\-._~/]*$/.test(raw) ? (raw.length > 1 ? raw.replace(/\/+$/, "") : raw) : "/otra";
       await bumpStat("view", path, { country: g.country, device });
       if (b.landing === true) await bumpStat("landing", path, { country: g.country, device, source: pick(b.source, SOURCES) ?? "direct" });
+      await liveHit(b.landing === true ? "visit" : "view", path, g);
     }
     res.json({ ok: true });
   });
@@ -219,7 +232,7 @@ export function mountWeb(app: express.Express) {
     }
     const now = nowIso();
     const vid = VID_RE.test(String(b.vid ?? "")) ? String(b.vid) : uuid();
-    const g = b.consent === true ? geo(req.headers) : { country: null, region: null, city: null };
+    const g = b.consent === true ? geo(req.headers) : { country: null, region: null, city: null, lat: null, lon: null };
     await env.DB.prepare(
       `INSERT INTO web_visitors (id, first_seen_at, last_seen_at, visits, country, region, city, lang, name, company, email, phone, message, service, lead_at, status, opt_in, opt_in_at, topic, updated_at)
        VALUES (?1, ?2, ?2, 1, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?2, 'lead', ?13, ?14, ?15, ?2)
@@ -232,6 +245,7 @@ export function mountWeb(app: express.Express) {
       .run();
     await env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, 'lead', ?, ?)").bind(vid, now, clean(b.service, 80), clean(b.page, 200)).run();
     await rescore(vid);
+    await liveHit("lead", null, g);
     await bumpStat("event", `lead:${String(clean(b.service, 30) ?? "form").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "form"}`, { country: g.country });
     res.json({ ok: true });
   });
@@ -242,6 +256,7 @@ export async function purgeWeb() {
   const cut = new Date(Date.now() - 730 * 86_400_000).toISOString();
   await env.DB.batch([
     env.DB.prepare("DELETE FROM web_events WHERE at < ?").bind(cut),
+    env.DB.prepare("DELETE FROM web_live WHERE at < ?").bind(new Date(Date.now() - 24 * 3_600_000).toISOString()),
     env.DB.prepare("DELETE FROM web_chats WHERE at < ?").bind(cut),
     env.DB.prepare("DELETE FROM web_chat_budget WHERE day < ?").bind(cut.slice(0, 10)),
     env.DB.prepare("DELETE FROM web_visitors WHERE last_seen_at < ? AND (email IS NULL OR email = '')").bind(cut),
@@ -343,6 +358,41 @@ export const webQuery: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown>
       devices: await top("landing", "device", 3),
       events,
     };
+  },
+  /** Monitor en vivo: últimas visitas con su lugar aproximado (solo plataforma). */
+  webLive: async (_s, a, ctx) => {
+    platform(ctx.user);
+    const minutes = Math.max(1, Math.min(180, Number(a.minutes) || 30));
+    const from = new Date(Date.now() - minutes * 60_000).toISOString();
+    const hits = await all<{ at: string; kind: string; path: string | null; country: string | null; city: string | null; lat: number; lon: number }>(
+      "SELECT at, kind, path, country, city, lat, lon FROM web_live WHERE at >= ? ORDER BY at DESC LIMIT 400",
+      from,
+    );
+    const perMinute = await all<{ k: string; n: number }>("SELECT substr(at, 1, 16) AS k, COUNT(*) AS n FROM web_live WHERE at >= ? AND kind IN ('visit', 'view') GROUP BY k ORDER BY k", from);
+    const top = (rows: { v: string | null }[]) => {
+      const m = new Map<string, number>();
+      for (const r of rows) if (r.v) m.set(r.v, (m.get(r.v) ?? 0) + 1);
+      return [...m].sort((x, y) => y[1] - x[1]).slice(0, 8).map(([key, count]) => ({ key, count }));
+    };
+    return {
+      visits: hits.filter((h) => h.kind === "visit").length,
+      views: hits.filter((h) => h.kind !== "lead").length,
+      leads: hits.filter((h) => h.kind === "lead").length,
+      hits,
+      perMinute: perMinute.map((r) => ({ key: r.k, count: r.n })),
+      cities: top(hits.filter((h) => h.kind === "visit").map((h) => ({ v: h.city ? `${h.city}${h.country ? `, ${h.country}` : ""}` : null }))),
+      paths: top(hits.filter((h) => h.kind !== "lead").map((h) => ({ v: h.path }))),
+    };
+  },
+  /** Visitas por ciudad de los últimos días, con coordenadas para el mapa (solo plataforma). */
+  webCities: async (_s, a, ctx) => {
+    platform(ctx.user);
+    const days = Math.max(1, Math.min(365, Number(a.days) || 30));
+    const rows = await all<{ city: string; country: string; lat: number | null; lon: number | null; n: number }>(
+      "SELECT city, country, MAX(lat) AS lat, MAX(lon) AS lon, SUM(n) AS n FROM web_stats_city WHERE day >= ? GROUP BY country, city ORDER BY n DESC LIMIT 200",
+      statsDay(Date.now() - (days - 1) * 86_400_000),
+    );
+    return rows.map((r) => ({ city: r.city, country: r.country || null, lat: r.lat, lon: r.lon, count: r.n }));
   },
   webStats: async (_s, _a, ctx) => {
     platform(ctx.user);

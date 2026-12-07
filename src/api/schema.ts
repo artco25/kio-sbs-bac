@@ -644,6 +644,36 @@ export const typeDefs = /* GraphQL */ `
     events: [WebCount!]!
   }
 
+  type LiveHit {
+    at: String!
+    "visit = entrada al sitio · view = página vista · lead = dejó sus datos"
+    kind: String!
+    path: String
+    country: String
+    city: String
+    lat: Float!
+    lon: Float!
+  }
+
+  "Monitor en vivo: solo hora, lugar aproximado y página; se borra a las 24 horas"
+  type WebLive {
+    visits: Int!
+    views: Int!
+    leads: Int!
+    hits: [LiveHit!]!
+    perMinute: [WebCount!]!
+    cities: [WebCount!]!
+    paths: [WebCount!]!
+  }
+
+  type WebCityStat {
+    city: String!
+    country: String
+    lat: Float
+    lon: Float
+    count: Int!
+  }
+
   type WebStats {
     total: Int!
     leads: Int!
@@ -736,6 +766,10 @@ export const typeDefs = /* GraphQL */ `
     webStats: WebStats!
     "Panorama anónimo de visitas de los últimos días indicados (por defecto 30)"
     webTraffic(days: Int): WebTraffic!
+    "Mapa en tiempo real de los últimos minutos indicados (por defecto 30). Solo plataforma."
+    webLive(minutes: Int): WebLive!
+    "Visitas por ciudad con coordenadas aproximadas. Solo plataforma."
+    webCities(days: Int): [WebCityStat!]!
 
     partners(search: String, customers: Boolean, suppliers: Boolean, withBalance: Boolean, limit: Int, offset: Int): PartnerPage!
     partner(id: ID!): Partner

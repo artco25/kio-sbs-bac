@@ -9,7 +9,7 @@ import { all, one } from "../shared/data";
 import { env } from "../shared/env";
 import { fromAddress } from "../shared/mail";
 import { searchKb } from "./kb";
-import { bumpStat } from "./webstats";
+import { bumpStat, liveHit } from "./webstats";
 
 const DEFAULT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const FALLBACK_MODEL = "@cf/ibm-granite/granite-4.0-h-micro"; // respaldo si Cloudflare retira o falla el primero; se cambia con CHAT_MODEL
@@ -23,7 +23,7 @@ type Profile = Partial<Record<(typeof PROFILE_KEYS)[number], string>>;
 export type ChatHelpers = {
   limited: (ip: string | null) => Promise<boolean>;
   rescore: (id: string) => Promise<void>;
-  geo: (h: Record<string, unknown>) => { country: string | null; region: string | null; city: string | null };
+  geo: (h: Record<string, unknown>) => { country: string | null; region: string | null; city: string | null; lat: number | null; lon: number | null };
 };
 
 const clip = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n) : "");
@@ -136,7 +136,7 @@ async function saveChatLead(h: ChatHelpers, headers: Record<string, unknown>, p:
   const message = clip(`Lead del asistente de IA (${assistantName()}).${facts ? `\nPerfil: ${facts}` : ""}${convo ? `\n\nConversación:\n${convo}` : ""}`, 3000);
   const now = nowIso();
   const vid = VID_RE.test(p.vid) ? p.vid : uuid();
-  const g = p.cookies ? h.geo(headers) : { country: null, region: null, city: null };
+  const g = p.cookies ? h.geo(headers) : { country: null, region: null, city: null, lat: null, lon: null };
   const optIn = p.optIn ? 1 : 0;
   await env.DB.prepare(
     `INSERT INTO web_visitors (id, first_seen_at, last_seen_at, visits, country, region, city, lang, name, email, phone, message, service, lead_at, status, opt_in, opt_in_at, topic, profile, updated_at)
@@ -149,6 +149,7 @@ async function saveChatLead(h: ChatHelpers, headers: Record<string, unknown>, p:
     .run();
   await env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, 'lead', 'asesor-ia', ?)").bind(vid, now, p.page || null).run();
   await h.rescore(vid);
+  await liveHit("lead", null, g);
   await bumpStat("event", "lead:chat", { country: g.country });
   // Aviso inmediato al equipo para atender rápido (si Resend está configurado).
   const to = env.MAIL_REPLY_TO;

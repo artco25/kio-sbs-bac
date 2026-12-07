@@ -63,8 +63,26 @@ app.listen(8080);
 const handler = httpServerHandler({ port: 8080 });
 
 /** Un solo Worker: GraphQL + /sync/graphql + limpieza diaria de sesiones vencidas. */
+/**
+ * Ubicación aproximada de la visita (ciudad y coordenadas) tal como la calcula Cloudflare para la petición.
+ * Se pasa a Express en cabeceras internas x-geo-*; las que traiga el cliente se descartan siempre, así nadie puede falsificarlas.
+ */
+function withGeo(request: Request): Request {
+  const cf = (request as Request & { cf?: { city?: string; region?: string; country?: string; latitude?: string | number; longitude?: string | number } }).cf;
+  const h = new Headers(request.headers);
+  for (const k of ["x-geo-city", "x-geo-region", "x-geo-country", "x-geo-lat", "x-geo-lon"]) h.delete(k);
+  if (cf?.city) h.set("x-geo-city", encodeURIComponent(String(cf.city)));
+  if (cf?.region) h.set("x-geo-region", encodeURIComponent(String(cf.region)));
+  if (cf?.country) h.set("x-geo-country", String(cf.country));
+  if (cf?.latitude != null && cf?.longitude != null) {
+    h.set("x-geo-lat", String(cf.latitude));
+    h.set("x-geo-lon", String(cf.longitude));
+  }
+  return new Request(request, { headers: h });
+}
+
 export default {
-  fetch: handler.fetch,
+  fetch: (request: Request, workerEnv: unknown, ctx: ExecutionContext) => (handler.fetch as (r: Request, e: unknown, c: ExecutionContext) => Promise<Response>)(withGeo(request), workerEnv, ctx),
   async scheduled(_event: ScheduledController, workerEnv: { DB: D1Database }) {
     await workerEnv.DB.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(nowIso()).run();
     await purgeWeb();
