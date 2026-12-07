@@ -9,6 +9,7 @@ import { all, one } from "../shared/data";
 import { env } from "../shared/env";
 import { fromAddress } from "../shared/mail";
 import { searchKb } from "./kb";
+import { bumpStat } from "./webstats";
 
 const DEFAULT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const FALLBACK_MODEL = "@cf/ibm-granite/granite-4.0-h-micro"; // respaldo si Cloudflare retira o falla el primero; se cambia con CHAT_MODEL
@@ -148,6 +149,7 @@ async function saveChatLead(h: ChatHelpers, headers: Record<string, unknown>, p:
     .run();
   await env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, 'lead', 'asesor-ia', ?)").bind(vid, now, p.page || null).run();
   await h.rescore(vid);
+  await bumpStat("event", "lead:chat", { country: g.country });
   // Aviso inmediato al equipo para atender rápido (si Resend está configurado).
   const to = env.MAIL_REPLY_TO;
   if (env.RESEND_API_KEY && to) {

@@ -8,6 +8,7 @@ import { env } from "../shared/env";
 import { fromAddress, proposalHtml } from "../shared/mail";
 import { chatsOf, mountWebChat } from "./webchat";
 import { proposalMutations } from "./webproposal";
+import { bumpStat, statsDay } from "./webstats";
 import type { Ctx } from "../shared/http";
 
 type Limiter = { limit(o: { key: string }): Promise<{ success: boolean }> };
@@ -158,6 +159,34 @@ export function mountWeb(app: express.Express) {
     res.json({ ok: true });
   });
 
+  // Conteo ANÓNIMO de visitas (todas, acepten o no las cookies): no recibe identificador alguno, no guarda IP y no usa cookies.
+  // Respeta «No rastrear» (DNT) y Global Privacy Control. Solo suma contadores por día, ruta, país, dispositivo y tipo de fuente.
+  app.post("/web/hit", async (req, res) => {
+    const ip = (req.headers["cf-connecting-ip"] as string) ?? null;
+    const ua = String(req.headers["user-agent"] ?? "");
+    if (req.headers["dnt"] === "1" || req.headers["sec-gpc"] === "1" || /bot|crawl|spider|slurp|preview|headless|lighthouse|monitor|uptime|curl|wget|python|facebookexternalhit/i.test(ua)) {
+      res.json({ ok: true });
+      return;
+    }
+    if (await limited(ip)) {
+      res.status(429).json({ ok: false });
+      return;
+    }
+    const b = req.body ?? {};
+    const g = geo(req.headers);
+    const device = b.device === "mobile" ? "mobile" : b.device === "desktop" ? "desktop" : "";
+    if (b.t === "event") {
+      const name = String(b.name ?? "");
+      if (/^[a-z_]{2,24}(:[a-z0-9_-]{1,30})?$/.test(name)) await bumpStat("event", name, { country: g.country, device });
+    } else if (b.t === "view") {
+      const raw = String(b.path ?? "").split(/[?#]/)[0]!.slice(0, 120);
+      const path = /^\/[A-Za-z0-9\-._~/]*$/.test(raw) ? (raw.length > 1 ? raw.replace(/\/+$/, "") : raw) : "/otra";
+      await bumpStat("view", path, { country: g.country, device });
+      if (b.landing === true) await bumpStat("landing", path, { country: g.country, device, source: pick(b.source, SOURCES) ?? "direct" });
+    }
+    res.json({ ok: true });
+  });
+
   // Derecho de supresión: borra al visitante y su historial.
   app.post("/web/forget", async (req, res) => {
     const vid = String(req.body?.vid ?? "");
@@ -203,6 +232,7 @@ export function mountWeb(app: express.Express) {
       .run();
     await env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, 'lead', ?, ?)").bind(vid, now, clean(b.service, 80), clean(b.page, 200)).run();
     await rescore(vid);
+    await bumpStat("event", `lead:${String(clean(b.service, 30) ?? "form").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "form"}`, { country: g.country });
     res.json({ ok: true });
   });
 }
@@ -289,6 +319,30 @@ export const webQuery: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown>
     if (!r) return null;
     const events = await all("SELECT at, type, key, path FROM web_events WHERE visitor_id = ? ORDER BY at DESC LIMIT 80", a.id);
     return { ...visitorOut(r), events, chats: await chatsOf(a.id) };
+  },
+  webTraffic: async (_s, a, ctx) => {
+    platform(ctx.user);
+    const days = Math.max(1, Math.min(365, Number(a.days) || 30));
+    const from = statsDay(Date.now() - (days - 1) * 86_400_000);
+    const top = async (kind: string, col: string, n: number) =>
+      (await all<{ k: string; n: number }>(`SELECT ${col} AS k, SUM(n) AS n FROM web_stats WHERE day >= ? AND kind = ? AND ${col} <> '' GROUP BY ${col} ORDER BY n DESC LIMIT ?`, from, kind, n)).map((r) => ({ key: r.k, count: r.n }));
+    const daily = await all<{ day: string; views: number; landings: number }>(
+      "SELECT day, SUM(CASE WHEN kind = 'view' THEN n ELSE 0 END) AS views, SUM(CASE WHEN kind = 'landing' THEN n ELSE 0 END) AS landings FROM web_stats WHERE day >= ? AND kind IN ('view', 'landing') GROUP BY day ORDER BY day",
+      from,
+    );
+    const events = await top("event", "key", 30);
+    return {
+      views: daily.reduce((x, d) => x + d.views, 0),
+      landings: daily.reduce((x, d) => x + d.landings, 0),
+      leads: events.filter((e) => e.key.startsWith("lead:")).reduce((x, e) => x + e.count, 0),
+      daily,
+      paths: await top("view", "key", 12),
+      landingPaths: await top("landing", "key", 8),
+      countries: await top("landing", "country", 10),
+      sources: await top("landing", "source", 8),
+      devices: await top("landing", "device", 3),
+      events,
+    };
   },
   webStats: async (_s, _a, ctx) => {
     platform(ctx.user);

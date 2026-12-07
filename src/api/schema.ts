@@ -622,6 +622,28 @@ export const typeDefs = /* GraphQL */ `
     content: String!
   }
 
+  type WebDay {
+    day: String!
+    "Páginas vistas"
+    views: Int!
+    "Entradas al sitio (visitas)"
+    landings: Int!
+  }
+
+  "Panorama ANÓNIMO de visitas (todas, acepten o no cookies): solo contadores, sin identificadores de persona"
+  type WebTraffic {
+    views: Int!
+    landings: Int!
+    leads: Int!
+    daily: [WebDay!]!
+    paths: [WebCount!]!
+    landingPaths: [WebCount!]!
+    countries: [WebCount!]!
+    sources: [WebCount!]!
+    devices: [WebCount!]!
+    events: [WebCount!]!
+  }
+
   type WebStats {
     total: Int!
     leads: Int!
@@ -712,6 +734,8 @@ export const typeDefs = /* GraphQL */ `
     webVisitors(country: String, status: String, onlyContact: Boolean, onlyOptIn: Boolean, minScore: Int, sort: String, limit: Int): [WebVisitor!]!
     webVisitor(id: ID!): WebVisitor
     webStats: WebStats!
+    "Panorama anónimo de visitas de los últimos días indicados (por defecto 30)"
+    webTraffic(days: Int): WebTraffic!
 
     partners(search: String, customers: Boolean, suppliers: Boolean, withBalance: Boolean, limit: Int, offset: Int): PartnerPage!
     partner(id: ID!): Partner
