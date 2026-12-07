@@ -778,6 +778,8 @@ export const typeDefs = /* GraphQL */ `
     deleteLicense(id: ID!): Boolean!
     updateWebVisitor(id: ID!, status: String, notes: String): WebVisitor!
     deleteWebVisitor(id: ID!): Boolean!
+    "Envía la propuesta por correo (Resend) al prospecto y lo pasa a «Propuesta enviada». Solo plataforma."
+    sendWebProposal(id: ID!, subject: String, body: String!): Boolean!
     createLicensedCompany(input: LicensedCompanyInput!): License!
     createPlatformUser(input: PlatformUserInput!): User!
     updatePlatformUser(id: ID!, input: PlatformUserUpdate!): User!

@@ -260,6 +260,39 @@ export const webMutation: Record<string, (s: unknown, a: any, ctx: Ctx) => unkno
       .run();
     return visitorOut((await one("SELECT * FROM web_visitors WHERE id = ?", a.id))!);
   },
+  sendWebProposal: async (_s, a, ctx) => {
+    platform(ctx.user, "admin");
+    const v = await one("SELECT id, email, status FROM web_visitors WHERE id = ?", a.id);
+    if (!v) throw gqlError("Prospecto no encontrado", "NOT_FOUND");
+    const to = String(v.email ?? "");
+    if (!EMAIL_RE.test(to)) throw gqlError("El prospecto no tiene un correo válido");
+    const text = String(a.body ?? "").trim().slice(0, 5000);
+    if (text.length < 5) throw gqlError("La propuesta está vacía");
+    if (!env.RESEND_API_KEY) throw gqlError("Falta configurar RESEND_API_KEY en el backend");
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: env.MAIL_FROM ?? "ARTIX <onboarding@resend.dev>",
+        to: [to],
+        subject: clean(a.subject, 150) ?? "Propuesta ARTIX",
+        text,
+        ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO } : {}),
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!r.ok) {
+      const detail = (await r.text()).slice(0, 300);
+      console.error("[proposal] Resend respondió", r.status, detail);
+      throw gqlError(`Resend no envió el correo (${r.status}): ${detail}`);
+    }
+    const now = nowIso();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE web_visitors SET status = CASE WHEN status IN ('visitor','lead','contacted') THEN 'proposal' ELSE status END, updated_at = ? WHERE id = ?").bind(now, a.id),
+      env.DB.prepare("INSERT INTO web_events (visitor_id, at, type, key, path) VALUES (?, ?, 'proposal', 'email', NULL)").bind(a.id, now),
+    ]);
+    return true;
+  },
   deleteWebVisitor: async (_s, a, ctx) => {
     platform(ctx.user, "admin");
     await env.DB.batch([env.DB.prepare("DELETE FROM web_events WHERE visitor_id = ?").bind(a.id), env.DB.prepare("DELETE FROM web_visitors WHERE id = ?").bind(a.id)]);

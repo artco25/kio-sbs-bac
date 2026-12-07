@@ -13,6 +13,12 @@ export interface Env {
   ALLOW_SIGNUP?: string;
   /** Token del formulario de la web de ARTIX (wrangler secret put WEB_INTAKE_TOKEN). Si no existe, /web/lead queda abierto con límite de uso. */
   WEB_INTAKE_TOKEN?: string;
+  /** Clave de Resend para enviar propuestas desde el admin (wrangler secret put RESEND_API_KEY). */
+  RESEND_API_KEY?: string;
+  /** Remitente verificado en Resend, ej. "ARTIX <propuestas@artixco.tech>". Por defecto onboarding@resend.dev (solo entrega al dueño de la cuenta). */
+  MAIL_FROM?: string;
+  /** Correo al que responde el prospecto (opcional). */
+  MAIL_REPLY_TO?: string;
   /** Días de vigencia del token de sesión (por defecto 30). */
   SESSION_DAYS?: string;
   /** "slave" = este backend valida su licencia contra un maestro; otro valor = maestro/independiente. */
