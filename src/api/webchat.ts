@@ -234,7 +234,15 @@ export function mountWebChat(app: express.Express, h: ChatHelpers) {
     }
     const input = { messages: [{ role: "system", content: systemPrompt(en, known, knowledge, !!registered) }, ...messages], max_tokens: 360, temperature: 0.4 };
     let text = "";
-    for (const model of [env.CHAT_MODEL || DEFAULT_MODEL, FALLBACK_MODEL]) {
+    // Cuando la persona acaba de dejar sus datos, la respuesta es fija: agradece, confirma el registro y dice que la contacta un asesor humano.
+    // Así la IA no puede prometer nada ni fallar justo en este momento.
+    if (registered) {
+      const first = (registered.name ?? "").split(" ")[0] ?? "";
+      text = en
+        ? `Thank you${first ? `, ${first}` : ""}! I've saved your details and a human ARTIX advisor will contact you soon. Meanwhile, tell me more about your business if you like and I'll guide you.`
+        : `¡Gracias${first ? `, ${first}` : ""}! Ya registré tus datos y un asesor humano de ARTIX te contactará pronto. Mientras tanto, si quieres, cuéntame más de tu negocio y te oriento.`;
+    }
+    for (const model of text ? [] : [env.CHAT_MODEL || DEFAULT_MODEL, FALLBACK_MODEL]) {
       try {
         const out = (await env.AI.run(model, input)) as { response?: unknown; choices?: { message?: { content?: unknown } }[]; result?: { response?: unknown } };
         text = clip(out?.response ?? out?.choices?.[0]?.message?.content ?? out?.result?.response, 2000);
