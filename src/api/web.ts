@@ -5,6 +5,7 @@ import { gqlError, requireUser, type AuthUser } from "../shared/auth";
 import { nowIso, uuid } from "../shared/crypto";
 import { all, limit, one, type Row } from "../shared/data";
 import { env } from "../shared/env";
+import { fromAddress, proposalHtml } from "../shared/mail";
 import type { Ctx } from "../shared/http";
 
 type Limiter = { limit(o: { key: string }): Promise<{ success: boolean }> };
@@ -273,11 +274,12 @@ export const webMutation: Record<string, (s: unknown, a: any, ctx: Ctx) => unkno
       method: "POST",
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        from: env.MAIL_FROM ?? "ARTIX <onboarding@resend.dev>",
+        from: fromAddress(env.MAIL_FROM),
         to: [to],
         subject: clean(a.subject, 150) ?? "Propuesta ARTIX",
+        html: proposalHtml(text, env.MAIL_REPLY_TO ? { unsubscribe: env.MAIL_REPLY_TO } : {}),
         text,
-        ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO } : {}),
+        ...(env.MAIL_REPLY_TO ? { reply_to: env.MAIL_REPLY_TO, headers: { "List-Unsubscribe": `<mailto:${env.MAIL_REPLY_TO}?subject=unsubscribe>` } } : {}),
       }),
       signal: AbortSignal.timeout(10000),
     });
