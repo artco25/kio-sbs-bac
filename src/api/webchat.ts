@@ -5,7 +5,10 @@ import { nowIso } from "../shared/crypto";
 import { all, one } from "../shared/data";
 import { env } from "../shared/env";
 
-const MODEL = "@cf/meta/llama-3.1-8b-instruct";
+// Modelos vigentes del catálogo de Workers AI (el primero responde; el segundo es respaldo si Cloudflare retira o falla el primero).
+// Cloudflare retira modelos con frecuencia: se puede cambiar sin tocar código con la variable CHAT_MODEL.
+const FALLBACK_MODEL = "@cf/ibm-granite/granite-4.0-h-micro";
+const DEFAULT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const VID_RE = /^[a-f0-9-]{8,64}$/i;
 const WA = "+57 304 303 2354";
 
@@ -89,15 +92,15 @@ export function mountWebChat(app: express.Express, limited: (ip: string | null) 
     }
     const en = b.locale === "en";
     let reply = "";
-    try {
-      const out = await env.AI.run(MODEL, {
-        messages: [{ role: "system", content: en ? SYSTEM_EN : SYSTEM_ES }, ...messages],
-        max_tokens: 300,
-        temperature: 0.4,
-      });
-      reply = clip(out?.response, 1200);
-    } catch (error) {
-      console.error("[chat] Workers AI falló", error);
+    const input = { messages: [{ role: "system", content: en ? SYSTEM_EN : SYSTEM_ES }, ...messages], max_tokens: 300, temperature: 0.4 };
+    for (const model of [env.CHAT_MODEL || DEFAULT_MODEL, FALLBACK_MODEL]) {
+      try {
+        const out = (await env.AI.run(model, input)) as { response?: unknown; choices?: { message?: { content?: unknown } }[]; result?: { response?: unknown } };
+        reply = clip(out?.response ?? out?.choices?.[0]?.message?.content ?? out?.result?.response, 1200);
+        if (reply) break;
+      } catch (error) {
+        console.error("[chat] Workers AI falló con", model, error);
+      }
     }
     if (!reply) {
       res.status(502).json({ ok: false, error: "ai_failed" });

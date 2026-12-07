@@ -5,7 +5,9 @@ export interface Env {
   /** Service binding al Worker del admin (assets estáticos: /downloads). */
   ADMIN?: Fetcher;
   /** Workers AI (plan gratuito): asesor de la web de ARTIX. */
-  AI?: { run(model: string, input: Record<string, unknown>): Promise<{ response?: string }> };
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  /** Modelo de Workers AI del asesor (por defecto @cf/google/gemma-4-26b-a4b-it). */
+  CHAT_MODEL?: string;
   /** Respuestas de IA máximas por día (por defecto 400, para no salir del plan gratuito). */
   CHAT_DAILY_MAX?: string;
   APP_NAME?: string;
