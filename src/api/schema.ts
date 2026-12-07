@@ -558,6 +558,8 @@ export const typeDefs = /* GraphQL */ `
     utmCampaign: String
     "{ modules: {id: n}, venues: {id: n}, pages: {ruta: n} }"
     interests: JSON
+    "Lo que el asesor de IA aprendió en la charla: {negocio, sedes, dolor, interes, urgencia, pais, recomendado}"
+    profile: JSON
     demo: Int!
     wa: Int!
     name: String
@@ -577,6 +579,41 @@ export const typeDefs = /* GraphQL */ `
     events: [WebEvent!]
     "Conversación con el asesor de IA (solo si aceptó cookies)"
     chats: [WebChat!]
+  }
+
+  type ProposalSuggestion {
+    key: String!
+    label: String!
+    "Por qué conviene ofrecérselo (lo dice la IA)"
+    why: String!
+    "unico | mensual | anual"
+    period: String!
+    "Precio guardado de otras propuestas; null si aún no lo has puesto"
+    price: Float
+    currency: String!
+  }
+
+  type ProposalPlan {
+    summary: String!
+    items: [ProposalSuggestion!]!
+  }
+
+  input ProposalItemInput {
+    key: String!
+    price: Float!
+    "COP | USD | MXN"
+    currency: String!
+    "unico | mensual | anual"
+    period: String!
+    why: String
+  }
+
+  type ProposalDraft {
+    subject: String!
+    "Texto del correo (con la tabla de inversión armada por el código)"
+    body: String!
+    "Mensaje corto para WhatsApp"
+    whatsapp: String!
   }
 
   type WebChat {
@@ -804,6 +841,10 @@ export const typeDefs = /* GraphQL */ `
     deleteWebVisitor(id: ID!): Boolean!
     "Envía la propuesta por correo (Resend) al prospecto y lo pasa a «Propuesta enviada». Solo plataforma."
     sendWebProposal(id: ID!, subject: String, body: String!): Boolean!
+    "IA paso 1: analiza al prospecto y sugiere qué ofrecerle (con los precios que ya hayas puesto antes). Solo plataforma."
+    planWebProposal(id: ID!): ProposalPlan!
+    "IA paso 2: con los precios que pone una persona, redacta la propuesta. La IA no inventa precios ni hace las sumas. Solo plataforma."
+    generateWebProposal(id: ID!, items: [ProposalItemInput!]!, note: String, remember: Boolean): ProposalDraft!
     createLicensedCompany(input: LicensedCompanyInput!): License!
     createPlatformUser(input: PlatformUserInput!): User!
     updatePlatformUser(id: ID!, input: PlatformUserUpdate!): User!

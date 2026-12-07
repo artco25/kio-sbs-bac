@@ -7,6 +7,7 @@ import { all, limit, one, type Row } from "../shared/data";
 import { env } from "../shared/env";
 import { fromAddress, proposalHtml } from "../shared/mail";
 import { chatsOf, mountWebChat } from "./webchat";
+import { proposalMutations } from "./webproposal";
 import type { Ctx } from "../shared/http";
 
 type Limiter = { limit(o: { key: string }): Promise<{ success: boolean }> };
@@ -83,7 +84,7 @@ async function rescore(id: string) {
 }
 
 export function mountWeb(app: express.Express) {
-  mountWebChat(app, limited);
+  mountWebChat(app, { limited, rescore, geo });
   // Captura: el navegador envía eventos solo si la persona aceptó cookies.
   app.post("/web/collect", async (req, res) => {
     const ip = (req.headers["cf-connecting-ip"] as string) ?? null;
@@ -166,7 +167,7 @@ export function mountWeb(app: express.Express) {
         env.DB.prepare("DELETE FROM web_chats WHERE visitor_id = ?").bind(vid),
         env.DB.prepare("DELETE FROM web_visitors WHERE id = ? AND (email IS NULL OR email = '')").bind(vid),
         // Si dejó sus datos de contacto como lead, se conservan solo esos datos y se corta el perfil de navegación.
-        env.DB.prepare("UPDATE web_visitors SET interests = '{}', demo = 0, wa = 0, country = NULL, region = NULL, city = NULL, referrer = NULL, device = NULL, timezone = NULL, os = NULL, browser = NULL, screen = NULL, entry_path = NULL, source_kind = NULL, engaged_seconds = 0, max_scroll = 0, price_views = 0, form_starts = 0, score = 0, updated_at = ? WHERE id = ? AND email IS NOT NULL AND email <> ''").bind(nowIso(), vid),
+        env.DB.prepare("UPDATE web_visitors SET interests = '{}', demo = 0, wa = 0, country = NULL, region = NULL, city = NULL, referrer = NULL, device = NULL, timezone = NULL, os = NULL, browser = NULL, screen = NULL, entry_path = NULL, source_kind = NULL, engaged_seconds = 0, max_scroll = 0, price_views = 0, form_starts = 0, score = 0, profile = '{}', updated_at = ? WHERE id = ? AND email IS NOT NULL AND email <> ''").bind(nowIso(), vid),
       ]);
     }
     res.json({ ok: true });
@@ -252,6 +253,7 @@ const visitorOut = (r: Row) => ({
   utmMedium: r.utm_medium,
   utmCampaign: r.utm_campaign,
   interests: parse(r.interests, {}),
+  profile: parse(r.profile, {}),
   demo: r.demo,
   wa: r.wa,
   name: r.name,
@@ -312,6 +314,7 @@ export const webQuery: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown>
 };
 
 export const webMutation: Record<string, (s: unknown, a: any, ctx: Ctx) => unknown> = {
+  ...(proposalMutations(platform) as Record<string, (s: unknown, a: any, ctx: Ctx) => unknown>),
   updateWebVisitor: async (_s, a, ctx) => {
     platform(ctx.user, "admin");
     const cur = await one("SELECT id FROM web_visitors WHERE id = ?", a.id);

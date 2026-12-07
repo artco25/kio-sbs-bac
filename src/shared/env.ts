@@ -6,6 +6,10 @@ export interface Env {
   ADMIN?: Fetcher;
   /** Workers AI (plan gratuito): asesor de la web de ARTIX. */
   AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  /** Nombre del asistente de IA en el chat (por defecto "Arti"). */
+  ASSISTANT_NAME?: string;
+  /** Modelo de Workers AI para redactar propuestas en el admin (por defecto el mismo del asesor). */
+  PROPOSAL_MODEL?: string;
   /** Modelo de Workers AI del asesor (por defecto @cf/google/gemma-4-26b-a4b-it). */
   CHAT_MODEL?: string;
   /** Respuestas de IA máximas por día (por defecto 400, para no salir del plan gratuito). */
