@@ -539,6 +539,20 @@ export const typeDefs = /* GraphQL */ `
     timezone: String
     device: String
     referrer: String
+    os: String
+    browser: String
+    screen: String
+    entryPath: String
+    "direct | search | social | email | campaign | referral"
+    sourceKind: String
+    "Segundos de actividad real en el sitio"
+    engagedSeconds: Int!
+    "Mayor profundidad de lectura (0-100)"
+    maxScroll: Int!
+    priceViews: Int!
+    formStarts: Int!
+    "Interés 0-100: ≥60 caliente, 30-59 tibio"
+    score: Int!
     utmSource: String
     utmMedium: String
     utmCampaign: String
@@ -561,12 +575,22 @@ export const typeDefs = /* GraphQL */ `
     status: String!
     notes: String
     events: [WebEvent!]
+    "Conversación con el asesor de IA (solo si aceptó cookies)"
+    chats: [WebChat!]
+  }
+
+  type WebChat {
+    at: String!
+    role: String!
+    content: String!
   }
 
   type WebStats {
     total: Int!
     leads: Int!
     optIn: Int!
+    hot: Int!
+    sources: [WebCount!]!
     active7: Int!
     countries: [WebCount!]!
     modules: [WebCount!]!
@@ -648,7 +672,7 @@ export const typeDefs = /* GraphQL */ `
     platformCompanies: [PlatformCompany!]!
     platformUsers: [User!]!
     licenses: [License!]!
-    webVisitors(country: String, status: String, onlyContact: Boolean, onlyOptIn: Boolean, limit: Int): [WebVisitor!]!
+    webVisitors(country: String, status: String, onlyContact: Boolean, onlyOptIn: Boolean, minScore: Int, sort: String, limit: Int): [WebVisitor!]!
     webVisitor(id: ID!): WebVisitor
     webStats: WebStats!
 

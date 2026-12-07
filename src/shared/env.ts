@@ -4,6 +4,10 @@ export interface Env {
   DB: D1Database;
   /** Service binding al Worker del admin (assets estáticos: /downloads). */
   ADMIN?: Fetcher;
+  /** Workers AI (plan gratuito): asesor de la web de ARTIX. */
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<{ response?: string }> };
+  /** Respuestas de IA máximas por día (por defecto 400, para no salir del plan gratuito). */
+  CHAT_DAILY_MAX?: string;
   APP_NAME?: string;
   /** Orígenes permitidos separados por coma ("*" = cualquiera). */
   CORS_ORIGIN?: string;

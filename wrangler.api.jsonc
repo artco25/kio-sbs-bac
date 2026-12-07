@@ -23,6 +23,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Asesor con IA de la web (Workers AI, plan gratuito).
+  "ai": { "binding": "AI" },
   // Admin web (assets) para servir /downloads desde este mismo backend.
   "services": [{ "binding": "ADMIN", "service": "kio-sbs" }],
   // Límite de intentos de login: 10 por minuto por IP+correo.
